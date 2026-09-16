@@ -37,6 +37,10 @@ EVENTS = [
           "Pre-open started."),
     Event("pre_open_limit", 9, 5,
           "Market orders closed. Limit only."),
+    # A personal prep reminder rather than an exchange event. It rides on
+    # this schedule so it is skipped on holidays and weekends like the rest.
+    Event("stock_action_csv", 9, 7,
+          "Update Stock Action CSV."),
     Event("pre_open_close", 9, 10,
           "Pre-open closed. Price discovery."),
     Event("market_open", 9, 15,

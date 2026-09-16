@@ -9,14 +9,15 @@ Enabled now (edit `config.json` to change):
 
 | Time  | Announcement |
 |-------|--------------|
+| 09:07 | "Update Stock Action CSV." *(personal prep reminder, not an exchange event)* |
 | 09:15 | "Market open." *(+ "Nifty/Sensex weekly/monthly expiry" when applicable)* |
 | 15:15 | "Auction session start." |
 | 15:30 | "Auction session end." |
 | 15:40 | "Market close." |
 
-Four announcements, deliberately terse — these fire during live trading, so a
-long sentence is still playing when the next thing needs attention. Edit the
-`text` of any event in `market_schedule.py` to reword it.
+Deliberately terse — these fire during live trading, so a long sentence is
+still playing when the next thing needs attention. Edit the `text` of any
+event in `market_schedule.py` to reword it.
 
 Available but switched off — flip to `true` in `config.json` to enable:
 

@@ -74,8 +74,8 @@ class NextEventTests(unittest.TestCase):
             when, event = next_event(cursor, ALL, HOLIDAYS)
             seen.append(event.key)
             cursor = when
-        self.assertEqual(seen, ["pre_open", "pre_open_limit", "pre_open_close",
-                                "market_open", "cas_start", "cas_collect"])
+        self.assertEqual(seen, ["pre_open", "pre_open_limit", "stock_action_csv",
+                                "pre_open_close", "market_open", "cas_start"])
 
 
 class ExpiryTests(unittest.TestCase):
@@ -317,6 +317,45 @@ class MessageLengthTests(unittest.TestCase):
             text,
             "Closed Monday, 14 September, Ganesh Chaturthi. "
             "Resumes Tuesday 15 September.")
+
+
+class StockActionReminderTests(unittest.TestCase):
+    """A personal prep reminder, not an exchange event.
+
+    It rides on the same schedule so it is skipped on holidays and weekends
+    like everything else.
+    """
+
+    def test_event_exists_at_the_right_time(self):
+        e = ms.EVENTS_BY_KEY["stock_action_csv"]
+        self.assertEqual((e.hour, e.minute), (9, 7))
+        self.assertEqual(e.text, "Update Stock Action CSV.")
+
+    def test_it_sits_between_the_pre_open_events_in_order(self):
+        keys = [e.key for e in ms.EVENTS]
+        self.assertLess(keys.index("pre_open_limit"), keys.index("stock_action_csv"))
+        self.assertLess(keys.index("stock_action_csv"), keys.index("pre_open_close"))
+
+    def test_events_stay_in_chronological_order(self):
+        # next_event returns the first matching event in list order
+        times = [(e.hour, e.minute) for e in ms.EVENTS]
+        self.assertEqual(times, sorted(times), "EVENTS is no longer chronological")
+
+    def test_it_is_announced_on_a_trading_day(self):
+        text = announcement(ms.EVENTS_BY_KEY["stock_action_csv"],
+                            date(2026, 9, 16), HOLIDAYS)
+        self.assertEqual(text, "Update Stock Action CSV.")
+
+    def test_it_is_scheduled_before_the_open(self):
+        when, event = next_event(datetime(2026, 9, 16, 0, 0),
+                                 {"stock_action_csv", "market_open"}, HOLIDAYS)
+        self.assertEqual(event.key, "stock_action_csv")
+        self.assertEqual(when, datetime(2026, 9, 16, 9, 7))
+
+    def test_it_is_skipped_on_a_holiday(self):
+        when, _ = next_event(datetime(2026, 9, 14, 0, 0),
+                             {"stock_action_csv"}, HOLIDAYS)
+        self.assertEqual(when, datetime(2026, 9, 15, 9, 7))  # jumped past Mon
 
 
 if __name__ == "__main__":

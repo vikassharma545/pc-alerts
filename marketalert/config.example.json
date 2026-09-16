@@ -10,6 +10,7 @@
   "events": {
     "pre_open": false,
     "pre_open_limit": false,
+    "stock_action_csv": true,
     "pre_open_close": false,
     "market_open": true,
     "cas_start": true,
