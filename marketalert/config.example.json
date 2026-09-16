@@ -13,13 +13,13 @@
     "pre_open_close": false,
     "market_open": true,
     "cas_start": true,
-    "cas_collect": true,
+    "cas_collect": false,
     "cash_close": true,
-    "cas_end": true,
+    "cas_end": false,
     "fno_close": true,
     "post_close_start": false,
     "market_closed": false,
-    "holiday_eve": true
+    "holiday_eve": false
   },
   "voice_gain": 1.0
 }

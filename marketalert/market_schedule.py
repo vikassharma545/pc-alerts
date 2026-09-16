@@ -42,15 +42,18 @@ EVENTS = [
     Event("market_open", 9, 15,
           "Market open."),
     Event("cas_start", 15, 15,
-          "F and O trading ended. Auction started."),
+          "Auction session start."),
     Event("cas_collect", 15, 20,
           "Auction orders open."),
+    # Formally this is when the cash market and auction order collection
+    # close; the auction itself is settled at 15:35 (cas_end). This slot
+    # carries the "auction session end" wording by preference.
     Event("cash_close", 15, 30,
-          "Cash market closed. Auction orders closed."),
+          "Auction session end."),
     Event("cas_end", 15, 35,
           "Auction ended. Prices set."),
     Event("fno_close", 15, 40,
-          "Derivatives closed."),
+          "Market close."),
     Event("post_close_start", 15, 50,
           "Post close started."),
     Event("market_closed", 16, 0,

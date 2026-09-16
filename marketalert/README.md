@@ -10,22 +10,31 @@ Enabled now (edit `config.json` to change):
 | Time  | Announcement |
 |-------|--------------|
 | 09:15 | "Market open." *(+ "Nifty/Sensex weekly/monthly expiry" when applicable)* |
-| 15:15 | "F and O trading ended. Auction started." |
-| 15:20 | "Auction orders open." |
-| 15:30 | "Cash market closed. Auction orders closed." |
-| 15:35 | "Auction ended. Prices set." |
-| 15:40 | "Derivatives closed." |
-| 17:00 | *(holiday eve only)* "Closed tomorrow, 02 October, Mahatma Gandhi Jayanti. Resumes Monday 05 October." |
+| 15:15 | "Auction session start." |
+| 15:30 | "Auction session end." |
+| 15:40 | "Market close." |
 
-Wording is deliberately terse — these fire during live trading, so a long
-sentence is still playing when the next thing needs attention. Edit the
+Four announcements, deliberately terse — these fire during live trading, so a
+long sentence is still playing when the next thing needs attention. Edit the
 `text` of any event in `market_schedule.py` to reword it.
 
 Available but switched off — flip to `true` in `config.json` to enable:
-`pre_open` (09:00, "Pre-open started."), `pre_open_limit` (09:05, "Market
-orders closed. Limit only."), `pre_open_close` (09:10, "Pre-open closed.
-Price discovery."), `post_close_start` (15:50, "Post close started."),
-`market_closed` (16:00, "Post close ended. Market closed.").
+
+| Key | Time | Announcement |
+|-----|------|--------------|
+| `pre_open` | 09:00 | "Pre-open started." |
+| `pre_open_limit` | 09:05 | "Market orders closed. Limit only." |
+| `pre_open_close` | 09:10 | "Pre-open closed. Price discovery." |
+| `cas_collect` | 15:20 | "Auction orders open." |
+| `cas_end` | 15:35 | "Auction ended. Prices set." |
+| `post_close_start` | 15:50 | "Post close started." |
+| `market_closed` | 16:00 | "Post close ended. Market closed." |
+| `holiday_eve` | 17:00 | "Closed tomorrow, 02 October, Mahatma Gandhi Jayanti. Resumes Monday 05 October." |
+
+**Note on 15:30.** The exchange formally closes the cash market and auction
+order collection at 15:30; the auction itself is settled at 15:35 (`cas_end`).
+The 15:30 slot carries the "Auction session end." wording by preference — swap
+to `cas_end` if you want it on the exchange's own boundary.
 
 Nothing is announced on weekends or exchange holidays.
 

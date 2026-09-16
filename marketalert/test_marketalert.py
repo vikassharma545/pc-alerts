@@ -59,12 +59,12 @@ class RunLoopTests(unittest.TestCase):
     def test_announces_events_in_order(self):
         self.run_from(datetime(2026, 9, 11, 9, 0), stop_after=2)
         self.assertEqual(self.announcer.said,
-                         ["Market open.", "Derivatives closed."])
+                         ["Market open.", "Market close."])
 
     def test_skips_events_slept_through(self):
         # Starting well after the open: it must not shout a stale announcement
         self.run_from(datetime(2026, 9, 11, 12, 0), stop_after=1)
-        self.assertEqual(self.announcer.said, ["Derivatives closed."])
+        self.assertEqual(self.announcer.said, ["Market close."])
 
     def test_event_within_grace_window_still_fires(self):
         # Launched 30s after the open (e.g. PC finished booting): still announce
@@ -73,7 +73,7 @@ class RunLoopTests(unittest.TestCase):
 
     def test_event_older_than_grace_is_not_announced_late(self):
         self.run_from(datetime(2026, 9, 11, 9, 20), stop_after=1)
-        self.assertEqual(self.announcer.said, ["Derivatives closed."])
+        self.assertEqual(self.announcer.said, ["Market close."])
 
     def test_expiry_day_open_mentions_expiry(self):
         self.run_from(datetime(2026, 9, 15, 9, 14), stop_after=1)
@@ -105,7 +105,7 @@ class RunLoopTests(unittest.TestCase):
         config = {"expiry_nse": True, "expiry_bse": True,
                   "events": {"market_open": False, "fno_close": True}}
         self.run_from(datetime(2026, 9, 11, 9, 0), stop_after=1, config=config)
-        self.assertEqual(self.announcer.said, ["Derivatives closed."])
+        self.assertEqual(self.announcer.said, ["Market close."])
 
 
 class RecordingAnnouncer(FakeAnnouncer):
