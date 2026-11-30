@@ -29,11 +29,15 @@ it comes back. Runs hidden in the background.
 `config.json`:
 
 ```json
-{ "alarm_device": "Speakers (Realtek(R) Audio)" }
+{ "alarm_device": "Speakers (Realtek(R) Audio)", "alarm_volume_percent": 100 }
 ```
 
-The speaker to alarm on, exactly as Windows Sound settings names it. Empty
-means "use the default output". List the names with:
+`alarm_device` is the speaker to alarm on, exactly as Windows Sound settings
+names it. Empty, or not connected, means "any connected speaker" (never
+Bluetooth earbuds or monitor audio), then the default output.
+`alarm_volume_percent` (default 100, minimum 10) is the level the speaker is
+set to while the alarm sounds; lower it for a speaker that is loud. List the
+names with:
 
 ```powershell
 python -c "import sounddevice as sd; print(sd.query_devices())"

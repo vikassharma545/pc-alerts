@@ -84,6 +84,10 @@ Reflects the rules in force as of September 2026:
 - Low system volume cannot silence it: volume is raised to at least
   `volume_floor_percent` (90) and unmuted for the announcement, then put back
   exactly as it was. Speech is also loudness-processed (+7.6 dB) so it carries.
+- `volume_max_percent` (default 100, minimum 10) caps the volume while
+  speaking, for a speaker that is too loud at its normal level. Set it and
+  `volume_floor_percent` to the same value for an exact level. It wins if
+  the two clash.
 - Raise `voice_gain` above 1.0 if you want it louder still.
 - `speech_rate` (default `2`) sets the speaking speed on the System.Speech
   scale of -10 to 10, where 0 is normal. It is part of the cache key, so

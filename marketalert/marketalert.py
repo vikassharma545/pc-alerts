@@ -38,6 +38,7 @@ DEFAULTS = {
     "speech_rate": 0,
     "speaker_device": "",
     "volume_floor_percent": 90,
+    "volume_max_percent": 100,
     "voice_gain": 1.0,
     "chime_before_voice": True,
     "expiry_nse": True,
@@ -146,10 +147,14 @@ class Announcer:
                               DEFAULTS["voice_gain"], "voice_gain")
         floor = as_number(config["volume_floor_percent"],
                           DEFAULTS["volume_floor_percent"], "volume_floor_percent")
+        ceiling = as_number(config.get("volume_max_percent", 100),
+                            DEFAULTS["volume_max_percent"], "volume_max_percent")
         self.speaker = Speaker(config["speaker_device"], log=log)
         self.volume = VolumeFloor(
             lambda: _speaker_endpoint(config["speaker_device"]),
             floor=max(0.0, min(1.0, floor / 100.0)),
+            # never below 10%: an inaudible announcement is a missed one
+            ceiling=max(0.1, min(1.0, ceiling / 100.0)),
             log=log,
         )
 

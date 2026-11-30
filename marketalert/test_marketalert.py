@@ -268,6 +268,22 @@ class VolumeFloorTests(unittest.TestCase):
         guard.raise_if_needed()
         self.assertAlmostEqual(endpoint.volume, 0.95)
 
+    def test_ceiling_turns_a_loud_speaker_down_then_back(self):
+        endpoint = FakeEndpoint(1.0, 0)
+        guard = spk.VolumeFloor(lambda: endpoint, floor=0.5, ceiling=0.5,
+                                log=lambda m: None)
+        guard.raise_if_needed()
+        self.assertAlmostEqual(endpoint.volume, 0.5)
+        guard.restore()
+        self.assertAlmostEqual(endpoint.volume, 1.0)
+
+    def test_ceiling_wins_when_it_is_below_the_floor(self):
+        endpoint = FakeEndpoint(0.2, 0)
+        guard = spk.VolumeFloor(lambda: endpoint, floor=0.9, ceiling=0.5,
+                                log=lambda m: None)
+        guard.raise_if_needed()
+        self.assertAlmostEqual(endpoint.volume, 0.5)
+
     def test_audio_failure_does_not_raise(self):
         def boom():
             raise OSError("no endpoint")
@@ -687,6 +703,17 @@ class ConfigValueTests(unittest.TestCase):
         self.assertLessEqual(app.Announcer(config).volume.floor, 1.0)
         config["volume_floor_percent"] = -20
         self.assertGreaterEqual(app.Announcer(config).volume.floor, 0.0)
+
+    def test_volume_max_is_read_and_defaults_to_full(self):
+        config = dict(app.DEFAULTS)
+        self.assertEqual(app.Announcer(config).volume.ceiling, 1.0)
+        config["volume_max_percent"] = 50
+        self.assertAlmostEqual(app.Announcer(config).volume.ceiling, 0.5)
+
+    def test_volume_max_cannot_make_announcements_inaudible(self):
+        config = dict(app.DEFAULTS)
+        config["volume_max_percent"] = 0
+        self.assertAlmostEqual(app.Announcer(config).volume.ceiling, 0.1)
 
 
 class CacheKeyTests(unittest.TestCase):

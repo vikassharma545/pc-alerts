@@ -4,6 +4,7 @@
   "speech_rate": 2,
   "speaker_device": "",
   "volume_floor_percent": 90,
+  "volume_max_percent": 100,
   "chime_before_voice": true,
   "expiry_nse": true,
   "expiry_bse": true,

@@ -26,6 +26,9 @@ CONFIG_FILE = os.path.join(BASE_DIR, "config.json")
 # default (connected earbuds must not steal the alarm). Set in config.json;
 # empty means "use whatever the default output is". Filled in by load_config().
 ALARM_DEVICE = ""
+# How loud the alarm sets that speaker, as a fraction (config.json:
+# alarm_volume_percent). Never below 10%: an inaudible alarm is no alarm.
+ALARM_VOLUME = 1.0
 LOG_FILE = os.path.join(BASE_DIR, "netalert.log")
 LOG_MAX_BYTES = 512 * 1024   # roll over at half a megabyte
 PID_FILE = os.path.join(BASE_DIR, "netalert.pid")
@@ -325,13 +328,19 @@ def next_delay(monitor):
 
 def load_config():
     """Read config.json. Missing or broken config must never stop the alarm."""
-    global ALARM_DEVICE
+    global ALARM_DEVICE, ALARM_VOLUME
     try:
         with open(CONFIG_FILE, encoding="utf-8") as f:
             data = json.load(f)
         if not isinstance(data, dict):
             raise ValueError("not a JSON object")
         ALARM_DEVICE = str(data.get("alarm_device") or "")
+        try:
+            percent = float(data.get("alarm_volume_percent", 100))
+            ALARM_VOLUME = max(0.1, min(1.0, percent / 100))
+        except (TypeError, ValueError):
+            log("config.json: alarm_volume_percent is not a number; using 100")
+            ALARM_VOLUME = 1.0
     except FileNotFoundError:
         log("config.json not found; alarm will use the default output")
     except (ValueError, OSError) as e:
@@ -531,15 +540,16 @@ def main():
         load_config()
         # Test runs are marked: they share this log with the live monitor, and
         # an unmarked line makes the outage history impossible to read back.
-        log(f"NetAlert started (pid {os.getpid()})"
-            + (" [test mode]" if test_mode else ""))
+        log(f"NetAlert started (pid {os.getpid()}), alarm volume "
+            f"{ALARM_VOLUME:.0%}" + (" [test mode]" if test_mode else ""))
         output = AlarmOutput()
         device = output._resolve(False)     # logs which speaker it chose
         if device is None:
             log("no speaker found yet; will re-scan when the alarm fires")
 
         # Test runs keep no state file: they must not undo the live monitor.
-        guard = VolumeGuard(state_file=None if test_mode else VOLUME_FILE)
+        guard = VolumeGuard(level=ALARM_VOLUME,
+                            state_file=None if test_mode else VOLUME_FILE)
         if guard.saved is not None:
             log("restoring the volume a killed copy left forced up")
             guard.restore()

@@ -133,6 +133,15 @@ class VolumeGuardTests(unittest.TestCase):
         self.guard.restore()
         self.assertEqual(self.endpoint.volume, 0.14)
 
+    def test_force_turns_a_loud_speaker_down_to_the_set_level(self):
+        endpoint = FakeEndpoint(volume=1.0, mute=0)
+        guard = VolumeGuard(get_endpoint=lambda: endpoint, log=self.errors.append,
+                            level=0.5)
+        guard.force()
+        self.assertAlmostEqual(endpoint.volume, 0.5)
+        guard.restore()
+        self.assertEqual(endpoint.volume, 1.0)
+
     def test_restore_without_force_is_noop(self):
         self.guard.restore()
         self.assertEqual(self.endpoint.volume, 0.14)
@@ -310,11 +319,13 @@ class ConfigTests(unittest.TestCase):
 
     def setUp(self):
         self.dir = tempfile.mkdtemp()
-        self.original = (netalert.CONFIG_FILE, netalert.ALARM_DEVICE, netalert.log)
+        self.original = (netalert.CONFIG_FILE, netalert.ALARM_DEVICE,
+                         netalert.ALARM_VOLUME, netalert.log)
         netalert.log = lambda msg: None      # keep tests out of the real log
 
     def tearDown(self):
-        netalert.CONFIG_FILE, netalert.ALARM_DEVICE, netalert.log = self.original
+        (netalert.CONFIG_FILE, netalert.ALARM_DEVICE,
+         netalert.ALARM_VOLUME, netalert.log) = self.original
 
     def write(self, text):
         netalert.CONFIG_FILE = os.path.join(self.dir, "config.json")
@@ -343,6 +354,26 @@ class ConfigTests(unittest.TestCase):
     def test_config_that_is_not_an_object_does_not_crash(self):
         self.write('["My Speakers"]')
         self.assertEqual(netalert.load_config(), "")
+
+    def test_alarm_volume_is_read(self):
+        self.write('{"alarm_volume_percent": 50}')
+        netalert.load_config()
+        self.assertAlmostEqual(netalert.ALARM_VOLUME, 0.5)
+
+    def test_alarm_volume_defaults_to_full(self):
+        self.write('{"alarm_device": "x"}')
+        netalert.load_config()
+        self.assertEqual(netalert.ALARM_VOLUME, 1.0)
+
+    def test_alarm_volume_cannot_be_made_inaudible(self):
+        self.write('{"alarm_volume_percent": 0}')
+        netalert.load_config()
+        self.assertAlmostEqual(netalert.ALARM_VOLUME, 0.1)
+
+    def test_nonsense_alarm_volume_falls_back_to_full(self):
+        self.write('{"alarm_volume_percent": "loud"}')
+        netalert.load_config()
+        self.assertEqual(netalert.ALARM_VOLUME, 1.0)
 
 
 class SingleInstanceLockTests(unittest.TestCase):

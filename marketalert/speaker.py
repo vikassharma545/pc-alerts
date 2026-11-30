@@ -295,28 +295,34 @@ def cached_wav(folder, text, voice, rate_wpm=0, render=None):
 
 
 class VolumeFloor:
-    """Raises the speaker to a minimum audible level, then puts it back.
+    """Holds the speaker between a floor and a ceiling while speaking, then
+    puts it back.
 
-    Unlike an emergency alarm this never forces maximum volume: routine
-    announcements should be audible without being startling.
+    The floor makes a low or muted speaker audible. The ceiling (100% unless
+    configured) tames a speaker that is too loud at the user's own level.
+    Between the two the user's volume is left alone: routine announcements
+    should be audible without being startling.
     """
 
-    def __init__(self, get_endpoint, floor=0.5, log=print):
+    def __init__(self, get_endpoint, floor=0.5, log=print, ceiling=1.0):
         self.get_endpoint = get_endpoint
         self.floor = floor
+        self.ceiling = ceiling
         self.log = log
         self.saved = None
 
     def raise_if_needed(self):
+        """Bring the volume inside floor..ceiling (the ceiling wins a clash)."""
         try:
             vol = self.get_endpoint()
             level, muted = vol.GetMasterVolumeLevelScalar(), vol.GetMute()
-            if level >= self.floor and not muted:
-                return                      # already audible: leave it alone
+            target = min(max(level, self.floor), self.ceiling)
+            if target == level and not muted:
+                return                      # already in range: leave it alone
             if self.saved is None:
                 self.saved = (level, muted)
             vol.SetMute(0, None)
-            vol.SetMasterVolumeLevelScalar(max(level, self.floor), None)
+            vol.SetMasterVolumeLevelScalar(target, None)
         except Exception as e:
             self.log(f"volume adjust failed: {e}")
 
