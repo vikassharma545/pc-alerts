@@ -233,10 +233,10 @@ def run(config, holidays, announcer, now=datetime.now, sleep=time.sleep,
     keys = enabled_keys(config)
     # Start slightly in the past so an event that fired seconds before launch
     # (a boot landing just after 09:15, say) is still announced rather than lost.
-    cursor = now() - timedelta(seconds=GRACE)
+    cursor, last_key = now() - timedelta(seconds=GRACE), None
     announced = 0
     while stop_after is None or announced < stop_after:
-        upcoming = ms.next_event(cursor, keys, holidays)
+        upcoming = ms.next_event(cursor, keys, holidays, after_key=last_key)
         if upcoming is None:
             log("no events enabled; nothing to schedule")
             return announced
@@ -254,7 +254,7 @@ def run(config, holidays, announcer, now=datetime.now, sleep=time.sleep,
                     prepare(pending)
             sleep(min(delay, POLL_MAX))
             continue
-        cursor = when
+        cursor, last_key = when, event.key
         if -delay > GRACE:
             log(f"missed {event.key} at {when:%H:%M} (PC asleep or busy)")
             continue

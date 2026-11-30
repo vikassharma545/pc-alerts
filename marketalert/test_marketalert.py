@@ -103,6 +103,14 @@ class RunLoopTests(unittest.TestCase):
         self.assertEqual(clock.now.date(), date(2026, 9, 11))
         self.assertEqual(len(self.announcer.said), 1)
 
+    def test_two_events_in_the_same_minute_both_fire(self):
+        config = {"expiry_nse": True, "expiry_bse": True,
+                  "events": {"market_closed": True, "mcx_start": True,
+                             "calendar_check": False}}
+        self.run_from(datetime(2026, 9, 16, 15, 59), stop_after=2, config=config)
+        self.assertEqual(self.announcer.said,
+                         ["Post close ended. Market closed.", "MCX session start."])
+
     def test_disabled_events_are_never_announced(self):
         config = {"expiry_nse": True, "expiry_bse": True,
                   "events": {"market_open": False, "fno_close": True}}

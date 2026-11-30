@@ -15,6 +15,7 @@ Enabled now (edit `config.json` to change):
 | 15:30 | "Auction session end." |
 | 15:40 | "Market close." |
 | 15:45 | "Holiday list ends 25 December. Update it." *(`calendar_check`: only once `holidays.txt` has 60 days or less left)* |
+| 16:00 | "MCX session start." *(personal reminder; follows the NSE calendar, so it is skipped on NSE holidays even when MCX trades)* |
 
 `calendar_check` is on even if your `config.json` does not mention it; set it
 to `false` there to silence it.

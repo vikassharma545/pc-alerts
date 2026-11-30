@@ -22,6 +22,7 @@
     "calendar_check": true,
     "post_close_start": false,
     "market_closed": false,
+    "mcx_start": true,
     "holiday_eve": false
   },
   "voice_gain": 1.0

@@ -330,6 +330,7 @@ class MessageLengthTests(unittest.TestCase):
         "fno_close":        "Market close.",
         "post_close_start": "Post close started.",
         "market_closed":    "Post close ended. Market closed.",
+        "mcx_start":        "MCX session start.",
     }
 
     def test_every_event_uses_the_short_wording(self):
@@ -399,6 +400,38 @@ class StockActionReminderTests(unittest.TestCase):
         when, _ = next_event(datetime(2026, 9, 14, 0, 0),
                              {"stock_action_csv"}, HOLIDAYS)
         self.assertEqual(when, datetime(2026, 9, 15, 9, 7))  # jumped past Mon
+
+
+class McxReminderTests(unittest.TestCase):
+    """A 16:00 personal reminder that shares its minute with market_closed."""
+
+    BOTH = {"market_closed", "mcx_start"}
+
+    def test_event_exists_at_the_right_time(self):
+        e = ms.EVENTS_BY_KEY["mcx_start"]
+        self.assertEqual((e.hour, e.minute), (16, 0))
+        self.assertEqual(e.text, "MCX session start.")
+
+    def test_it_is_announced_on_a_trading_day(self):
+        self.assertEqual(announcement(ms.EVENTS_BY_KEY["mcx_start"],
+                                      date(2026, 9, 16), HOLIDAYS),
+                         "MCX session start.")
+
+    def test_it_is_skipped_on_a_holiday(self):
+        when, _ = next_event(datetime(2026, 9, 14, 0, 0), {"mcx_start"}, HOLIDAYS)
+        self.assertEqual(when, datetime(2026, 9, 15, 16, 0))  # jumped past Mon
+
+    def test_same_minute_event_after_the_one_just_announced_still_fires(self):
+        # strictly-after scheduling used to drop the second 16:00 event
+        four = datetime(2026, 9, 16, 16, 0)
+        when, event = next_event(four, self.BOTH, HOLIDAYS, after_key="market_closed")
+        self.assertEqual((when, event.key), (four, "mcx_start"))
+
+    def test_same_minute_events_do_not_repeat(self):
+        when, event = next_event(datetime(2026, 9, 16, 16, 0), self.BOTH, HOLIDAYS,
+                                 after_key="mcx_start")
+        self.assertEqual((when, event.key),
+                         (datetime(2026, 9, 17, 16, 0), "market_closed"))
 
 
 if __name__ == "__main__":

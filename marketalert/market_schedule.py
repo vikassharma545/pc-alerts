@@ -66,12 +66,17 @@ EVENTS = [
           "Post close started."),
     Event("market_closed", 16, 0,
           "Post close ended. Market closed."),
+    # A personal reminder like stock_action_csv: it rides on the NSE
+    # calendar, so it is skipped on NSE holidays even if MCX trades.
+    Event("mcx_start", 16, 0,
+          "MCX session start."),
     # Fires only on the last trading day before an exchange holiday; on any
     # other day announcement() returns None and the loop stays silent.
     Event("holiday_eve", 17, 0, ""),
 ]
 
 EVENTS_BY_KEY = {e.key: e for e in EVENTS}
+ORDER = {e.key: i for i, e in enumerate(EVENTS)}
 
 
 def parse_holidays(text):
@@ -223,13 +228,17 @@ def announcement(event, day, holidays, expiry_nse=True, expiry_bse=True):
     return text
 
 
-def next_event(after, enabled, holidays, horizon_days=30):
-    """The first enabled event strictly after `after`, or None.
+def next_event(after, enabled, holidays, horizon_days=30, after_key=None):
+    """The first enabled event after `after`, or None.
 
-    `enabled` is a set of event keys. Non-trading days are skipped.
+    `enabled` is a set of event keys. Non-trading days are skipped. An event
+    at exactly `after` counts only if it comes later in EVENTS than
+    `after_key` (the one just announced): two events in the same minute
+    both fire, where a plain "strictly after" silently dropped the second.
     """
     if not enabled:
         return None
+    last = (after, ORDER.get(after_key, len(EVENTS)))
     day = after.date()
     for _ in range(horizon_days):
         if not is_trading_day(day, holidays):
@@ -239,7 +248,7 @@ def next_event(after, enabled, holidays, horizon_days=30):
             if event.key not in enabled:
                 continue
             when = event.at(day)
-            if when > after:
+            if (when, ORDER[event.key]) > last:
                 return when, event
         day += timedelta(days=1)
     return None
