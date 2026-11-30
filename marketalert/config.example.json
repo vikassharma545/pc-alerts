@@ -18,6 +18,7 @@
     "cash_close": true,
     "cas_end": false,
     "fno_close": true,
+    "calendar_check": true,
     "post_close_start": false,
     "market_closed": false,
     "holiday_eve": false

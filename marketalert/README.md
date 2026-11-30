@@ -14,6 +14,10 @@ Enabled now (edit `config.json` to change):
 | 15:15 | "Auction session start." |
 | 15:30 | "Auction session end." |
 | 15:40 | "Market close." |
+| 15:45 | "Holiday list ends 25 December. Update it." *(`calendar_check`: only once `holidays.txt` has 60 days or less left)* |
+
+`calendar_check` is on even if your `config.json` does not mention it; set it
+to `false` there to silence it.
 
 Deliberately terse — these fire during live trading, so a long sentence is
 still playing when the next thing needs attention. Edit the `text` of any
@@ -61,19 +65,22 @@ Reflects the rules in force as of September 2026:
 ## Controls
 
 - `start_marketalert.vbs` — start it silently (also what runs at login)
-- `stop_marketalert.bat` — stop it
+- `stop_marketalert.bat` — stop it; also pauses its watchdog until the start
+  script runs or you log in again
 - `marketalert.log` — what was announced and when; rolls over at 512 KB,
   keeping one previous generation as `marketalert.log.1`
 - `holidays.txt` — exchange holidays, one per line; the trailing comment is the
-  name spoken in the holiday reminder
+  name spoken in the holiday reminder. Read at startup, so stop and start
+  MarketAlert after editing it.
 - `config.json` — voice, which reminders are on, loudness
 
 ## Audio behaviour
 
 - Plays on the speaker named in `config.json` regardless of which device
   Windows treats as default, so connected earbuds do not steal the
-  announcement. If that speaker is unavailable it re-scans the hardware, then
-  falls back to the default output rather than staying silent.
+  announcement. If that speaker is missing it uses any other connected
+  speaker (never Bluetooth earbuds or monitor audio), and only with no speaker
+  at all falls back to the default output rather than staying silent.
 - Low system volume cannot silence it: volume is raised to at least
   `volume_floor_percent` (90) and unmuted for the announcement, then put back
   exactly as it was. Speech is also loudness-processed (+7.6 dB) so it carries.
@@ -87,9 +94,10 @@ Reflects the rules in force as of September 2026:
 - **Muhurat trading** (Sunday 2026-11-08) is not scheduled — NSE publishes those
   timings by circular closer to the date. Add it manually once known.
 - Holidays are a static list; update `holidays.txt` when NSE publishes 2027.
-  Once it is within 60 days of running out, every startup logs a warning —
-  past the last listed date each real holiday would otherwise look like an
-  ordinary trading day and be announced as an open market.
+  Once it is within 60 days of running out, `calendar_check` says so at 15:45
+  every trading day and each startup logs a warning — past the last listed
+  date each real holiday would otherwise look like an ordinary trading day and
+  be announced as an open market.
 - A mistyped number in `config.json` is reported in the log and replaced with
   its default, rather than stopping the tool.
 

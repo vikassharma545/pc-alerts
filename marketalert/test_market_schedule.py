@@ -106,6 +106,49 @@ class ExpiryTests(unittest.TestCase):
         labels = expiry_labels(date(2026, 9, 17), HOLIDAYS, nse=True, bse=False)
         self.assertEqual(labels, [])
 
+    def test_expiry_moved_back_over_a_weekend_is_still_announced(self):
+        # Mon 1 and Tue 2 March 2027 both closed: Tuesday's expiry lands on
+        # Fri 26 February, which sits in the previous calendar week.
+        holidays = {date(2027, 3, 1), date(2027, 3, 2)}
+        self.assertEqual(expiry_labels(date(2027, 2, 26), holidays, bse=False),
+                         ["Nifty weekly expiry"])
+        self.assertEqual(expiry_labels(date(2027, 2, 26), set(), bse=False), [])
+
+    def test_day_after_a_shifted_expiry_is_not_an_expiry(self):
+        # Tue 29 Dec 2026 closed, expiry moved to Monday; Wednesday is ordinary
+        holidays = {date(2026, 12, 29), date(2026, 12, 25)}
+        self.assertEqual(expiry_labels(date(2026, 12, 30), holidays, bse=False), [])
+
+
+class CalendarCheckTests(unittest.TestCase):
+    """The holiday list running out must be heard, not just logged."""
+
+    EVENT = EVENTS_BY_KEY["calendar_check"]
+    LIST = {date(2026, 12, 25): "Christmas"}
+
+    def test_silent_while_coverage_is_comfortable(self):
+        self.assertIsNone(announcement(self.EVENT, date(2026, 9, 1), self.LIST))
+
+    def test_speaks_once_the_list_is_nearly_out(self):
+        self.assertEqual(announcement(self.EVENT, date(2026, 11, 27), self.LIST),
+                         "Holiday list ends 25 December. Update it.")
+
+    def test_speaks_after_the_list_has_run_out(self):
+        self.assertEqual(announcement(self.EVENT, date(2027, 1, 4), self.LIST),
+                         "Holiday list ended 25 December. Update it.")
+
+    def test_speaks_when_there_are_no_holidays(self):
+        self.assertEqual(announcement(self.EVENT, date(2026, 11, 27), {}),
+                         "Holiday list is empty. Update it.")
+
+    def test_fires_after_the_close_not_during_trading(self):
+        self.assertEqual((self.EVENT.hour, self.EVENT.minute), (15, 45))
+
+    def test_wording_is_terse(self):
+        longest = announcement(self.EVENT, date(2027, 1, 4),
+                               {date(2026, 9, 30): "x"})    # longest month name
+        self.assertLessEqual(len(longest), 45)
+
 
 class AnnouncementTests(unittest.TestCase):
     def test_plain_event_text_unchanged(self):

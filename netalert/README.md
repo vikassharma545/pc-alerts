@@ -19,7 +19,10 @@ it comes back. Runs hidden in the background.
   generation as `netalert.log.1`.
 - If the monitor is killed during an outage — the installer stopping it, or
   Windows reclaiming memory — the volume it raised for the alarm is put back
-  on the way out, rather than leaving the machine at full volume.
+  rather than leaving the machine at full volume. A hard kill runs no cleanup,
+  so the level to restore is also saved to
+  `%LOCALAPPDATA%\pc-alerts\netalert.volume.json` and handed back on the next
+  start.
 
 ## Settings
 

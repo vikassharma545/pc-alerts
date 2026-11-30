@@ -11,8 +11,9 @@ import traceback
 from datetime import datetime, timedelta
 
 import market_schedule as ms
-from speaker import (CHIME, Speaker, VolumeFloor, boost, cached_wav,
-                     load_wav, tone)
+from speaker import (CHIME, Speaker, VolumeFloor, active_outputs, boost,
+                     cached_wav, choose_speaker, load_wav, pick_output_device,
+                     tone)
 
 BASE_DIR = os.path.dirname(os.path.abspath(__file__))
 LOG_FILE = os.path.join(BASE_DIR, "marketalert.log")
@@ -58,8 +59,11 @@ def log(message):
     except OSError:
         pass            # no log yet, or it is busy: appending still works
     stamp = datetime.now().strftime("%Y-%m-%d %H:%M:%S")
-    with open(LOG_FILE, "a", encoding="utf-8") as f:
-        f.write(f"{stamp}  {message}\n")
+    try:
+        with open(LOG_FILE, "a", encoding="utf-8") as f:
+            f.write(f"{stamp}  {message}\n")
+    except OSError:
+        pass            # disk full or file locked: a lost line beats a lost alert
 
 
 def load_config():
@@ -67,7 +71,10 @@ def load_config():
     config = dict(DEFAULTS)
     try:
         with open(CONFIG_FILE, encoding="utf-8") as f:
-            config.update(json.load(f))
+            data = json.load(f)
+        if not isinstance(data, dict):
+            raise ValueError("not a JSON object")
+        config.update(data)
     except FileNotFoundError:
         log("config.json not found; using defaults")
     except (ValueError, OSError) as e:
@@ -100,22 +107,30 @@ def load_holidays():
 
 
 def enabled_keys(config):
-    events = config.get("events") or {}
+    events = config.get("events")
+    # calendar_check is on unless config.json switches it off: it is silent
+    # until the holiday list runs out, and existing configs predate it.
+    events = {"calendar_check": True, **(events if isinstance(events, dict) else {})}
     return {key for key, on in events.items() if on and key in ms.EVENTS_BY_KEY}
 
 
 def _speaker_endpoint(target):
-    """Volume endpoint of the target speaker, else the default output."""
-    import warnings
+    """Volume endpoint of the speaker in use, else the default output.
+
+    Chosen by choose_speaker and matched by pick_output_device, the same
+    steps playback takes, so the speaker made louder is the one that plays.
+    """
     from pycaw.pycaw import AudioUtilities
-    norm = "".join((target or "").lower().split())
-    if norm:
-        with warnings.catch_warnings():
-            warnings.simplefilter("ignore")
-            for d in AudioUtilities.GetAllDevices():
-                name = "".join((d.FriendlyName or "").lower().split())
-                if name == norm and getattr(d.state, "name", "") == "Active":
-                    return d.EndpointVolume
+    outputs = active_outputs()
+    name = choose_speaker(outputs, target)
+    best = pick_output_device(
+        [{"index": i, "name": o["name"], "max_output_channels": 1}
+         for i, o in enumerate(outputs)], name)
+    if best is not None:
+        try:
+            return outputs[best]["device"].EndpointVolume
+        except Exception:
+            pass       # device busy/vanishing - use the default output
     return AudioUtilities.GetSpeakers().EndpointVolume
 
 
@@ -254,25 +269,25 @@ def main():
     with open(PID_FILE, "w", encoding="utf-8") as f:
         f.write(str(os.getpid()))
 
-    config = load_config()
-    holidays = load_holidays()
-    keys = enabled_keys(config)
-    log(f"MarketAlert started (pid {os.getpid()}) - {len(keys)} reminders enabled: "
-        + ", ".join(sorted(keys)))
-
-    warning = ms.coverage_warning(holidays, datetime.now().date())
-    if warning:
-        log(f"WARNING: {warning}")
-
-    announcer = Announcer(config)
-    log(f"pre-rendered {announcer.prerender(keys, holidays, config)} phrases "
-        f"with voice '{config['voice']}'")
-
-    upcoming = ms.next_event(datetime.now(), keys, holidays)
-    if upcoming:
-        log(f"next: {upcoming[1].key} at {upcoming[0]:%Y-%m-%d %H:%M}")
-
     try:
+        config = load_config()
+        holidays = load_holidays()
+        keys = enabled_keys(config)
+        log(f"MarketAlert started (pid {os.getpid()}) - {len(keys)} reminders enabled: "
+            + ", ".join(sorted(keys)))
+
+        warning = ms.coverage_warning(holidays, datetime.now().date())
+        if warning:
+            log(f"WARNING: {warning}")
+
+        announcer = Announcer(config)
+        log(f"pre-rendered {announcer.prerender(keys, holidays, config)} phrases "
+            f"with voice '{config['voice']}'")
+
+        upcoming = ms.next_event(datetime.now(), keys, holidays)
+        if upcoming:
+            log(f"next: {upcoming[1].key} at {upcoming[0]:%Y-%m-%d %H:%M}")
+
         run(config, holidays, announcer)
     except BaseException:
         # pythonw has no console, so an unlogged crash is an invisible one.

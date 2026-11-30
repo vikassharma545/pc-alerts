@@ -1,6 +1,7 @@
 """Tests for the announcement loop and the audio layer."""
 import os
 import tempfile
+import types
 import unittest
 from datetime import date, datetime, timedelta
 
@@ -93,8 +94,9 @@ class RunLoopTests(unittest.TestCase):
     def test_holiday_eve_silent_on_an_ordinary_day(self):
         # Tue 8 Sept has no holiday ahead, nor do the 9th and 10th; the first
         # thing it should ever say is on Fri 11th, the eve of the holiday.
+        # (calendar_check is off: this one-holiday list would set it talking.)
         config = {"expiry_nse": True, "expiry_bse": True,
-                  "events": {"holiday_eve": True}}
+                  "events": {"holiday_eve": True, "calendar_check": False}}
         clock = FakeClock(datetime(2026, 9, 8, 16, 59))
         app.run(config, HOLIDAYS, self.announcer,
                 now=clock, sleep=clock.sleep, stop_after=1)
@@ -187,10 +189,30 @@ class ConfigTests(unittest.TestCase):
         keys = app.enabled_keys({"events": {"market_open": True,
                                             "cas_end": False,
                                             "not_a_real_event": True}})
-        self.assertEqual(keys, {"market_open"})
+        self.assertEqual(keys, {"market_open", "calendar_check"})
 
     def test_enabled_keys_handles_missing_section(self):
-        self.assertEqual(app.enabled_keys({}), set())
+        self.assertEqual(app.enabled_keys({}), {"calendar_check"})
+
+    def test_calendar_check_is_on_unless_switched_off(self):
+        # existing config.json files predate it, so it cannot be opt-in
+        self.assertNotIn("calendar_check",
+                         app.enabled_keys({"events": {"calendar_check": False}}))
+
+    def test_events_that_are_not_an_object_do_not_crash(self):
+        self.assertEqual(app.enabled_keys({"events": ["market_open"]}),
+                         {"calendar_check"})
+
+    def test_config_that_is_not_an_object_falls_back_to_defaults(self):
+        path = os.path.join(tempfile.mkdtemp(), "config.json")
+        with open(path, "w", encoding="utf-8") as f:
+            f.write("[1, 2]")
+        original = (app.CONFIG_FILE, app.log)
+        app.CONFIG_FILE, app.log = path, lambda m: None
+        try:
+            self.assertEqual(app.load_config(), app.DEFAULTS)
+        finally:
+            app.CONFIG_FILE, app.log = original
 
 
 class FakeEndpoint:
@@ -273,11 +295,12 @@ class SpeakerRoutingTests(unittest.TestCase):
         self.assertTrue(out.play([0.0], 48000))
         self.assertEqual(self.played, [12])
 
-    def test_caches_the_device(self):
-        out = self.build([12])
+    def test_follows_the_speaker_connected_now(self):
+        # no caching: plugging a speaker in (or out) between announcements
+        out = self.build([12, 7])
         out.play([0.0], 48000)
         out.play([0.0], 48000)
-        self.assertEqual(len(self.resolves), 1)
+        self.assertEqual(self.played, [12, 7])
 
     def test_rescans_when_speaker_missing(self):
         out = self.build([None, 7])
@@ -288,6 +311,108 @@ class SpeakerRoutingTests(unittest.TestCase):
         out = self.build([None])
         self.assertTrue(out.play([0.0], 48000))
         self.assertEqual(self.played, [None])
+
+    def test_a_failing_lookup_still_reaches_the_default_output(self):
+        # A lookup that raised used to escape play() and take the loop down.
+        def broken(refresh=False):
+            raise RuntimeError("PortAudio not initialized")
+        out = spk.Speaker("Speakers", resolve=broken,
+                          play=lambda data, rate, dev: self.played.append(dev),
+                          log=lambda m: None)
+        self.assertTrue(out.play([0.0], 48000))
+        self.assertEqual(self.played, [None])
+
+    def test_a_failed_terminate_still_reinitialises(self):
+        import sounddevice as sd
+        calls = []
+
+        def terminate():
+            raise RuntimeError("PortAudio not initialized")
+        original = (sd._terminate, sd._initialize)
+        sd._terminate, sd._initialize = terminate, lambda: calls.append("init")
+        try:
+            spk.resolve_device("", refresh=True)
+        finally:
+            sd._terminate, sd._initialize = original
+        self.assertEqual(calls, ["init"])
+
+
+class SpeakerEndpointTests(unittest.TestCase):
+    """The volume must be raised on the device the voice actually plays on."""
+
+    def setUp(self):
+        import pycaw.pycaw
+        self.module, self.real = pycaw.pycaw, pycaw.pycaw.AudioUtilities
+
+        def endpoint(name, bus, form, volume):
+            return types.SimpleNamespace(
+                FriendlyName=name, EndpointVolume=volume,
+                properties={spk.ENUMERATOR: bus, spk.FORM_FACTOR: form})
+        self.devices = [
+            endpoint("Headphones (Galaxy Buds)", "BTHENUM", 3, "earbuds"),
+            endpoint("Speakers (2- High Definition Audio Device)", "HDAUDIO", 1, "speaker"),
+        ]
+        test = self
+
+        class FakeAudioUtilities:
+            @staticmethod
+            def GetAllDevices(data_flow, device_state):
+                return test.devices
+
+            @staticmethod
+            def GetSpeakers():
+                return types.SimpleNamespace(EndpointVolume="default")
+
+        pycaw.pycaw.AudioUtilities = FakeAudioUtilities
+
+    def tearDown(self):
+        self.module.AudioUtilities = self.real
+
+    def test_truncated_mme_name_finds_the_speaker(self):
+        self.assertEqual(app._speaker_endpoint("Speakers (2- High Definition Au"),
+                         "speaker")
+
+    def test_missing_speaker_follows_to_another_speaker_not_the_earbuds(self):
+        self.assertEqual(
+            app._speaker_endpoint("Headphones (3- High Definition Audio Device)"),
+            "speaker")
+
+    def test_no_speaker_at_all_uses_the_default_output(self):
+        self.devices.pop()               # only the earbuds are left
+        self.assertEqual(app._speaker_endpoint(""), "default")
+
+
+def output(name, bus, form):
+    return {"name": name, "bus": bus, "form": form, "device": None}
+
+
+JABRA = output("Speakers (Jabra SPEAK 510 USB)", "USB", 1)
+BUDS = output("Headphones (OnePlus Buds 3)", "BTHENUM", 3)
+NECKBAND = output("Speakers (MI BT 18I)", "BTHENUM", 1)     # earphones, says "speaker"
+MONITOR = output("C24F390 (NVIDIA High Definition Audio)", "HDAUDIO", 9)
+JACK = output("Headphones (3- High Definition Audio Device)", "HDAUDIO", 3)
+
+
+class ChooseSpeakerTests(unittest.TestCase):
+    """Always a speaker when one is connected - never the earbuds by default."""
+
+    def test_configured_speaker_wins_while_connected(self):
+        self.assertEqual(spk.choose_speaker([JABRA, JACK], JACK["name"]), JACK["name"])
+
+    def test_missing_speaker_falls_to_another_speaker_not_the_earbuds(self):
+        self.assertEqual(spk.choose_speaker([BUDS, JABRA], JACK["name"]), JABRA["name"])
+
+    def test_bluetooth_is_never_chosen_even_if_it_says_speaker(self):
+        self.assertEqual(spk.choose_speaker([BUDS, NECKBAND], ""), "")
+
+    def test_monitor_audio_is_not_chosen(self):
+        self.assertEqual(spk.choose_speaker([MONITOR], ""), "")
+
+    def test_speakers_are_preferred_over_a_headphone_jack(self):
+        self.assertEqual(spk.choose_speaker([JACK, JABRA], ""), JABRA["name"])
+
+    def test_a_named_bluetooth_device_is_still_honoured(self):
+        self.assertEqual(spk.choose_speaker([BUDS, JABRA], BUDS["name"]), BUDS["name"])
 
 
 class AudioHelperTests(unittest.TestCase):
@@ -343,6 +468,11 @@ class SpeechScriptQuotingTests(unittest.TestCase):
         script = spk._speech_script("New Year's Day", "", self.CACHE, 0)
         self.assertIn("$s.Speak('New Year''s Day')", script)
 
+    def test_typographic_apostrophe_is_escaped(self):
+        # PowerShell ends a single-quoted literal on ’ as well as '
+        script = spk._speech_script("New Year’s Day", "", self.CACHE, 0)
+        self.assertIn("$s.Speak('New Year’’s Day')", script)
+
     def test_apostrophe_in_voice_is_escaped(self):
         script = spk._speech_script("hi", "Bob's Voice", self.CACHE, 0)
         self.assertIn("SelectVoice('Bob''s Voice')", script)
@@ -384,6 +514,22 @@ class SpeechRenderingTests(unittest.TestCase):
         spk.render_wav(payload, "", path, 0)
         self.assertFalse(os.path.exists(marker),
                          "text from a config file executed as PowerShell")
+
+    def test_renders_text_containing_a_typographic_apostrophe(self):
+        path = os.path.join(self.dir, "curly.wav")
+        spk.render_wav("Closed for New Year’s Day.", "", path, 0)
+        data, rate = spk.load_wav(path)
+        self.assertGreater(len(data), 0)
+
+    def test_injection_through_a_typographic_quote_does_not_run(self):
+        marker = os.path.join(self.dir, "PWNED2.txt")
+        q = "’"
+        payload = (f"hi{q}); [IO.File]::WriteAllText({q}"
+                   + marker.replace("\\", "\\\\") + f"{q},{q}x{q}); ({q}")
+        path = os.path.join(self.dir, "inj2.wav")
+        spk.render_wav(payload, "", path, 0)
+        self.assertFalse(os.path.exists(marker),
+                         "a typographic quote let text run as PowerShell")
 
 
 class CachedWavTests(unittest.TestCase):
@@ -482,6 +628,11 @@ class LogRotationTests(unittest.TestCase):
         app.LOG_MAX_BYTES = 100000
         app.log("hello")
         self.assertFalse(os.path.exists(app.LOG_FILE + ".1"))
+
+    def test_an_unwritable_log_does_not_raise(self):
+        # a full disk must cost a log line, never the announcement
+        app.LOG_FILE = self.dir          # a directory cannot be opened to append
+        app.log("hello")
 
 
 class ConfigValueTests(unittest.TestCase):

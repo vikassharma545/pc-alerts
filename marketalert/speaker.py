@@ -7,6 +7,7 @@ output device can be targeted, with graceful fallbacks when it is unavailable.
 """
 import hashlib
 import os
+import re
 import subprocess
 import wave
 
@@ -39,16 +40,77 @@ def pick_output_device(devices, target):
     return best
 
 
-def resolve_device(target, refresh=False):
-    """Find the target speaker. refresh=True re-enumerates the hardware so
-    devices connected after startup are picked up."""
+# Windows endpoint properties as pycaw keys them: PKEY_AudioEndpoint_FormFactor
+# and DEVPKEY_Device_EnumeratorName (the bus: USB, HDAUDIO, BTHENUM...).
+FORM_FACTOR = "{1DA5D803-D492-4EDD-8C23-E0C0FFEE7F0E} 0"
+ENUMERATOR = "{A45C254E-DF1C-4EFD-8020-67D146A850E0} 24"
+# Speakers, line out, then a wired headphone jack - which often has the
+# speakers plugged into it. Order is preference.
+SPEAKER_FORMS = (1, 2, 3)
+
+
+def active_outputs():
+    """Connected output endpoints as dicts: name, bus, form, device."""
+    import warnings
+    from pycaw.constants import DEVICE_STATE, EDataFlow
+    from pycaw.pycaw import AudioUtilities
+    with warnings.catch_warnings():
+        warnings.simplefilter("ignore")
+        found = AudioUtilities.GetAllDevices(EDataFlow.eRender.value,
+                                             DEVICE_STATE.ACTIVE.value)
+        outputs = []
+        for d in found:
+            props = getattr(d, "properties", None) or {}
+            outputs.append({"name": d.FriendlyName or "",
+                            "bus": str(props.get(ENUMERATOR) or "").upper(),
+                            "form": props.get(FORM_FACTOR), "device": d})
+        return outputs
+
+
+def choose_speaker(outputs, configured):
+    """Name of the output to speak on: the configured one while it is
+    connected, else any connected speaker, else "" (the Windows default).
+
+    Bluetooth is never chosen automatically - it is how earbuds connect, and
+    some call themselves speakers - and neither is a monitor's HDMI audio,
+    which usually has nothing to play through. Naming one in config.json
+    still works.
+    """
+    listed = [{"index": o["name"], "name": o["name"], "max_output_channels": 1}
+              for o in outputs]
+    if pick_output_device(listed, configured) is not None:
+        return configured
+    speakers = [o for o in outputs
+                if o["form"] in SPEAKER_FORMS and not o["bus"].startswith("BTH")]
+    if not speakers:
+        return ""
+    return min(speakers, key=lambda o: (SPEAKER_FORMS.index(o["form"]), o["name"]))["name"]
+
+
+_CHOSEN = None   # speaker last logged as chosen, so each change is logged once
+
+
+def resolve_device(target, refresh=False, log=None):
+    """Index of the speaker to use for `target`, or None. refresh=True
+    re-enumerates the hardware so devices connected after startup are
+    picked up."""
+    global _CHOSEN
     import sounddevice as sd
+    try:
+        target = choose_speaker(active_outputs(), target)
+    except Exception:
+        pass                     # endpoint query failed: go by the name alone
+    if log and target != _CHOSEN:
+        _CHOSEN = target
+        log(f"speaker: {target or 'Windows default output'}")
     if refresh:
-        try:
-            sd._terminate()
-            sd._initialize()
-        except Exception:
-            pass
+        # Separate attempts: after one failed re-init _terminate() raises,
+        # and sharing a try with it skipped _initialize() for good.
+        for step in (sd._terminate, sd._initialize):
+            try:
+                step()
+            except Exception:
+                pass
     hostapis = sd.query_hostapis()
     devices = [
         {"index": i, "name": d["name"],
@@ -127,8 +189,12 @@ def _ps_quote(value):
     config.json and from --say. A single apostrophe ("New Year's Day") used
     to close the literal early, which killed the announcement and let the
     remainder of the value run as PowerShell.
+
+    PowerShell also ends the literal on the typographic quotes ‘ ’ ‚ ‛, which
+    names pasted from the web ("New Year’s Day") often contain, so each of
+    those is doubled too. Doubling, not replacing: a path must survive intact.
     """
-    return str(value).replace("'", "''")
+    return re.sub("['‘’‚‛]", r"\g<0>\g<0>", str(value))
 
 
 def _speech_script(text, voice, path, rate_wpm=0):
@@ -272,10 +338,10 @@ class Speaker:
 
     def __init__(self, target, resolve=None, play=None, log=print):
         self.target = target
-        self.resolve = resolve or (lambda refresh=False: resolve_device(self.target, refresh))
+        self.resolve = resolve or (
+            lambda refresh=False: resolve_device(self.target, refresh, self.log))
         self._play = play or self._play_array
         self.log = log
-        self.device = None
 
     def _play_array(self, data, rate, device):
         import sounddevice as sd
@@ -291,19 +357,30 @@ class Speaker:
             self.log(f"playback on device {device} failed: {e}")
             return False
 
+    def _resolve(self, refresh):
+        # A lookup that raises (PortAudio mid re-init) must not skip the
+        # default-output fallback in play().
+        try:
+            return self.resolve(refresh=refresh)
+        except Exception as e:
+            self.log(f"device lookup failed: {e}")
+            return None
+
     def play(self, data, rate):
-        """Try the configured speaker, re-scan hardware, then the default output."""
-        if self.device is None:
-            self.device = self.resolve(refresh=False)
-        if self.device is not None and self._attempt(data, rate, self.device):
+        """Try the speaker to use now, re-scan hardware, then the default output.
+
+        Looked up every time (about 20 ms), never cached: the speaker follows
+        what is connected, and VolumeFloor makes the same choice on its own,
+        so both must see the same hardware.
+        """
+        device = self._resolve(False)
+        if device is not None and self._attempt(data, rate, device):
             return True
 
-        self.device = None
-        found = self.resolve(refresh=True)
+        found = self._resolve(True)
         if found is not None:
             self.log(f"speaker output now on device {found}")
             if self._attempt(data, rate, found):
-                self.device = found
                 return True
 
         # Configured speaker unreachable (unplugged, or hidden inside an RDP

@@ -5,6 +5,7 @@ import subprocess
 import sys
 import tempfile
 import time
+import types
 import unittest
 
 import netalert
@@ -74,6 +75,17 @@ class MonitorTests(unittest.TestCase):
         for _ in range(5):
             m.tick()
         self.assertEqual(self.events, ["down", "up", "down"])
+
+    def test_a_probe_that_cannot_run_counts_as_a_failure(self):
+        # socket() itself fails under memory pressure. That used to raise out
+        # of tick() without counting, so the outage was never declared.
+        def broken():
+            raise OSError(10055, "no buffer space")
+        m = Monitor(check=broken, on_down=lambda: self.events.append("down"),
+                    on_alarm=lambda: None, on_up=lambda: None, fails_to_offline=2)
+        m.tick()
+        m.tick()
+        self.assertEqual(self.events, ["down"])
 
 
 class FakeEndpoint:
@@ -229,11 +241,13 @@ class AlarmOutputTests(unittest.TestCase):
         self.assertEqual(self.played, [(950, 12)])
         self.assertEqual(self.fell_back, [])
 
-    def test_caches_device_across_alarms(self):
-        out = self.build([12])
+    def test_follows_the_speaker_connected_now(self):
+        # no caching: plugging a speaker in (or out) between alarms is followed
+        out = self.build([12, 7])
         out.play(self.tones)
         out.play(self.tones)
-        self.assertEqual(len(self.resolves), 1)  # resolved once, then cached
+        self.assertEqual(self.played, [(950, 12), (950, 7)])
+        self.assertEqual(self.resolves, [False, False])
 
     def test_device_absent_at_start_is_found_on_rescan(self):
         out = self.build([None, 7])  # missing at first, appears on refresh
@@ -263,16 +277,30 @@ class AlarmOutputTests(unittest.TestCase):
         self.assertEqual(self.played, [(950, None)])  # None = default output
         self.assertEqual(self.fell_back, [])
 
-    def test_default_output_not_cached_as_the_speaker(self):
-        out = self.build([None])
-        out.play(self.tones)
-        self.assertIsNone(out.device)  # keeps re-looking for the real speaker
-
     def test_beeps_only_when_every_output_fails(self):
         def always_fails(freq, ms, dev):
             raise OSError("no audio")
 
         out = self.build([12, 7], play=always_fails)
+        self.assertFalse(out.play(self.tones))
+        self.assertEqual(self.fell_back, [self.tones])
+
+    def broken_lookup(self, refresh=False):
+        raise RuntimeError("PortAudio not initialized")
+
+    def test_a_failing_lookup_still_reaches_the_default_output(self):
+        # A lookup that raised used to escape play() before any fallback ran.
+        out = AlarmOutput(resolve=self.broken_lookup,
+                          play=lambda f, ms, dev: self.played.append((f, dev)),
+                          fallback=self.fell_back.append, log=self.logs.append)
+        self.assertTrue(out.play(self.tones))
+        self.assertEqual(self.played, [(950, None)])
+
+    def test_a_failing_lookup_with_no_output_still_beeps(self):
+        def dead(f, ms, dev):
+            raise RuntimeError("no output device")
+        out = AlarmOutput(resolve=self.broken_lookup, play=dead,
+                          fallback=self.fell_back.append, log=self.logs.append)
         self.assertFalse(out.play(self.tones))
         self.assertEqual(self.fell_back, [self.tones])
 
@@ -311,6 +339,10 @@ class ConfigTests(unittest.TestCase):
         # otherwise an unset device name would match the first speaker found
         devices = [dev(0, "Some Speakers")]
         self.assertIsNone(pick_output_device(devices, ""))
+
+    def test_config_that_is_not_an_object_does_not_crash(self):
+        self.write('["My Speakers"]')
+        self.assertEqual(netalert.load_config(), "")
 
 
 class SingleInstanceLockTests(unittest.TestCase):
@@ -364,12 +396,12 @@ class SingleInstanceLockTests(unittest.TestCase):
 
 
 class MonitorLoopTests(unittest.TestCase):
-    """However the monitor stops, the user gets their volume back.
+    """However the loop stops, the user gets their volume back.
 
     force() raises the speaker to full and unmutes it for the duration of an
-    outage. If the process is killed mid-outage - the installer force-stops
-    it, or Windows kills it for memory, which has happened - the loop must
-    still hand back the level the user had chosen.
+    outage. If the loop dies by exception mid-outage it must still hand back
+    the level the user had chosen. (A hard kill runs no Python at all; that
+    case is VolumeGuardPersistenceTests.)
     """
 
     def setUp(self):
@@ -566,6 +598,177 @@ class LogRotationTests(unittest.TestCase):
         netalert.LOG_MAX_BYTES = 100000
         netalert.log("hello")
         self.assertFalse(os.path.exists(netalert.LOG_FILE + ".1"))
+
+    def test_an_unwritable_log_does_not_raise(self):
+        # Logging sits in the alarm path: a full disk used to stop the
+        # recovery handler before it restored the volume, then crash the tool.
+        netalert.LOG_FILE = self.dir     # a directory cannot be opened to append
+        netalert.log("hello")
+
+
+class VolumeGuardPersistenceTests(unittest.TestCase):
+    """A hard kill runs no cleanup; the next start must still hand the volume back."""
+
+    def setUp(self):
+        self.state = os.path.join(tempfile.mkdtemp(), "volume.json")
+        self.endpoint = FakeEndpoint(volume=0.14, mute=1)
+
+    def guard(self):
+        return VolumeGuard(get_endpoint=lambda: self.endpoint,
+                           log=lambda m: None, state_file=self.state)
+
+    def test_restart_after_a_hard_kill_restores_the_volume(self):
+        self.guard().force()          # outage, then the process is killed outright
+        self.guard().restore()        # what main() does on the next start
+        self.assertEqual((self.endpoint.volume, self.endpoint.mute), (0.14, 1))
+        self.assertFalse(os.path.exists(self.state))
+
+    def test_restart_mid_outage_does_not_adopt_the_forced_level(self):
+        self.guard().force()
+        survivor = self.guard()       # watchdog restart while still offline
+        survivor.force()
+        survivor.restore()
+        self.assertEqual((self.endpoint.volume, self.endpoint.mute), (0.14, 1))
+
+    def test_normal_recovery_leaves_no_state_behind(self):
+        g = self.guard()
+        g.force()
+        g.restore()
+        self.assertFalse(os.path.exists(self.state))
+        self.assertIsNone(self.guard().saved)
+
+    def test_a_damaged_state_file_is_ignored(self):
+        with open(self.state, "w", encoding="utf-8") as f:
+            f.write("{not json")
+        self.assertIsNone(self.guard().saved)
+
+
+def endpoint(name, bus, form, volume):
+    """A fake pycaw device carrying the properties choose_speaker reads."""
+    return types.SimpleNamespace(
+        FriendlyName=name, EndpointVolume=volume,
+        properties={netalert.ENUMERATOR: bus, netalert.FORM_FACTOR: form})
+
+
+class SpeakerEndpointTests(unittest.TestCase):
+    """The volume must be raised on the device the alarm actually plays on."""
+
+    def setUp(self):
+        import pycaw.pycaw
+        self.module, self.real = pycaw.pycaw, pycaw.pycaw.AudioUtilities
+        self.original_device = netalert.ALARM_DEVICE
+        self.queried = []
+        self.devices = [
+            endpoint("Headphones (Galaxy Buds)", "BTHENUM", 3, "earbuds"),
+            endpoint("Speakers (2- High Definition Audio Device)", "HDAUDIO", 1, "speaker"),
+        ]
+        queried, test = self.queried, self
+
+        class FakeAudioUtilities:
+            @staticmethod
+            def GetAllDevices(data_flow, device_state):
+                queried.append((data_flow, device_state))
+                return test.devices
+
+            @staticmethod
+            def GetSpeakers():
+                return types.SimpleNamespace(EndpointVolume="default")
+
+        pycaw.pycaw.AudioUtilities = FakeAudioUtilities
+
+    def tearDown(self):
+        self.module.AudioUtilities = self.real
+        netalert.ALARM_DEVICE = self.original_device
+
+    def test_truncated_mme_name_finds_the_speaker(self):
+        # the first names sd.query_devices() prints are MME's, cut to 31 chars
+        netalert.ALARM_DEVICE = "Speakers (2- High Definition Au"
+        self.assertEqual(netalert._speaker_endpoint(), "speaker")
+
+    def test_full_name_finds_the_speaker(self):
+        netalert.ALARM_DEVICE = "Speakers (2- High Definition Audio Device)"
+        self.assertEqual(netalert._speaker_endpoint(), "speaker")
+
+    def test_no_name_uses_a_connected_speaker(self):
+        netalert.ALARM_DEVICE = ""
+        self.assertEqual(netalert._speaker_endpoint(), "speaker")
+
+    def test_missing_speaker_follows_to_another_speaker_not_the_earbuds(self):
+        netalert.ALARM_DEVICE = "Headphones (3- High Definition Audio Device)"
+        self.assertEqual(netalert._speaker_endpoint(), "speaker")
+
+    def test_no_speaker_at_all_uses_the_default_output(self):
+        self.devices.pop()               # only the earbuds are left
+        netalert.ALARM_DEVICE = ""
+        self.assertEqual(netalert._speaker_endpoint(), "default")
+
+    def test_only_active_outputs_are_considered(self):
+        # substring matching must not be able to land on a microphone
+        netalert.ALARM_DEVICE = "Speakers"
+        netalert._speaker_endpoint()
+        self.assertEqual(self.queried, [(0, 1)])    # eRender, DEVICE_STATE_ACTIVE
+
+
+class RescanTests(unittest.TestCase):
+    def test_a_failed_terminate_still_reinitialises(self):
+        # After one failed re-init _terminate() raises; sharing a try with it
+        # skipped _initialize() for the rest of the process's life.
+        import sounddevice as sd
+        calls = []
+
+        def terminate():
+            raise RuntimeError("PortAudio not initialized")
+        original = (sd._terminate, sd._initialize, netalert.log)
+        sd._terminate, sd._initialize = terminate, lambda: calls.append("init")
+        netalert.log = lambda m: None        # keep tests out of the real log
+        try:
+            netalert.resolve_alarm_device(refresh=True)
+        finally:
+            sd._terminate, sd._initialize, netalert.log = original
+        self.assertEqual(calls, ["init"])
+
+
+def output(name, bus, form):
+    return {"name": name, "bus": bus, "form": form, "device": None}
+
+
+JABRA = output("Speakers (Jabra SPEAK 510 USB)", "USB", 1)
+BUDS = output("Headphones (OnePlus Buds 3)", "BTHENUM", 3)
+NECKBAND = output("Speakers (MI BT 18I)", "BTHENUM", 1)     # earphones, says "speaker"
+MONITOR = output("C24F390 (NVIDIA High Definition Audio)", "HDAUDIO", 9)
+JACK = output("Headphones (3- High Definition Audio Device)", "HDAUDIO", 3)
+
+
+class ChooseSpeakerTests(unittest.TestCase):
+    """Always a speaker when one is connected - never the earbuds by default."""
+
+    def test_configured_speaker_wins_while_connected(self):
+        self.assertEqual(netalert.choose_speaker([JABRA, JACK], JACK["name"]),
+                         JACK["name"])
+
+    def test_missing_speaker_falls_to_another_speaker_not_the_earbuds(self):
+        # the real incident: the jack speaker vanished, earbuds were default
+        self.assertEqual(netalert.choose_speaker([BUDS, JABRA], JACK["name"]),
+                         JABRA["name"])
+
+    def test_bluetooth_is_never_chosen_even_if_it_says_speaker(self):
+        self.assertEqual(netalert.choose_speaker([BUDS, NECKBAND], ""), "")
+
+    def test_monitor_audio_is_not_chosen(self):
+        self.assertEqual(netalert.choose_speaker([MONITOR], ""), "")
+
+    def test_a_wired_jack_is_used_when_nothing_better_is_connected(self):
+        self.assertEqual(netalert.choose_speaker([BUDS, JACK], ""), JACK["name"])
+
+    def test_speakers_are_preferred_over_a_headphone_jack(self):
+        self.assertEqual(netalert.choose_speaker([JACK, JABRA], ""), JABRA["name"])
+
+    def test_a_named_bluetooth_device_is_still_honoured(self):
+        self.assertEqual(netalert.choose_speaker([BUDS, JABRA], BUDS["name"]),
+                         BUDS["name"])
+
+    def test_nothing_connected_means_the_default_output(self):
+        self.assertEqual(netalert.choose_speaker([], JACK["name"]), "")
 
 
 if __name__ == "__main__":

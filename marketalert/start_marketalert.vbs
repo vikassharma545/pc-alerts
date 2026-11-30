@@ -11,5 +11,8 @@ If fso.FileExists(pin) Then
     line = Trim(fso.OpenTextFile(pin, 1).ReadLine())
     If line <> "" And fso.FileExists(line) Then pyw = line
 End If
+' Undo a pause by stop_*.bat. Harmless when the watchdog is already on,
+' or absent (install.ps1 -NoWatchdog).
+sh.Run "schtasks /Change /TN ""MarketAlert Watchdog"" /ENABLE", 0, False
 sh.CurrentDirectory = here
 sh.Run """" & pyw & """ """ & fso.BuildPath(here, "marketalert.py") & """", 0, False

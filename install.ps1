@@ -95,8 +95,11 @@ foreach ($tool in $tools) {
         $trigger  = New-ScheduledTaskTrigger -Once -At (Get-Date).AddMinutes(1) `
                         -RepetitionInterval (New-TimeSpan -Minutes $WatchdogMinutes)
         $principal = New-ScheduledTaskPrincipal -UserId $env:USERNAME -LogonType Interactive
+        # The defaults refuse to start a task on battery: a laptop would
+        # quietly lose its watchdog whenever it was unplugged.
+        $settings  = New-ScheduledTaskSettingsSet -AllowStartIfOnBatteries -DontStopIfGoingOnBatteries
         Register-ScheduledTask -TaskName $taskName -Action $action -Trigger $trigger `
-            -Principal $principal -Force `
+            -Principal $principal -Settings $settings -Force `
             -Description "Restarts $($tool.Name) if it is not running" | Out-Null
         Say "watchdog registered (every $WatchdogMinutes min)"
     }
@@ -127,5 +130,6 @@ Next step: name your speaker so alerts are not stolen by earbuds.
        marketalert\config.json  -> "speaker_device"
   3. Restart both:  .\install.ps1
 
-Leaving those empty is fine - alerts then play on the default output.
+Leaving those empty is fine - alerts then play on any connected speaker
+(never Bluetooth earbuds), or the default output if there is none.
 "@ Yellow

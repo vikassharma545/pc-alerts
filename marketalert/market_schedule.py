@@ -58,6 +58,10 @@ EVENTS = [
           "Auction ended. Prices set."),
     Event("fno_close", 15, 40,
           "Market close."),
+    # On by default and silent until holidays.txt is about to run out: a
+    # warning only written to the log went unheard. After close, so it never
+    # talks over live trading.
+    Event("calendar_check", 15, 45, ""),
     Event("post_close_start", 15, 50,
           "Post close started."),
     Event("market_closed", 16, 0,
@@ -108,6 +112,16 @@ def coverage_warning(holidays, today, min_days=60):
         return (f"holidays.txt runs out on {last:%Y-%m-%d} ({left} days left). "
                 "Add next year's exchange calendar.")
     return None
+
+
+def calendar_notice(day, holidays):
+    """Spoken nudge while coverage_warning() applies, else None."""
+    if not coverage_warning(holidays, day):
+        return None
+    if not holidays:
+        return "Holiday list is empty. Update it."
+    last = max(holidays)
+    return f"Holiday list {'ended' if last < day else 'ends'} {last:%d %B}. Update it."
 
 
 def next_trading_day(day, holidays, limit=15):
@@ -170,8 +184,13 @@ def _last_weekday_of_month(day, weekday):
 
 
 def _weekly_expiry_for(day, weekday, holidays):
-    """The actual expiry date of the week containing `day`."""
-    scheduled = day + timedelta(days=(weekday - day.weekday()))
+    """The actual expiry of the next scheduled `weekday` on or after `day`.
+
+    Looking forward rather than within the calendar week matters when the
+    shift crosses a weekend: Monday and Tuesday both holidays put Tuesday's
+    expiry on the Friday before, which belongs to the previous week.
+    """
+    scheduled = day + timedelta(days=(weekday - day.weekday()) % 7)
     return _shift_back_to_trading_day(scheduled, holidays)
 
 
@@ -194,6 +213,8 @@ def announcement(event, day, holidays, expiry_nse=True, expiry_bse=True):
     """Spoken text for an event, or None when it has nothing to say today."""
     if event.key == "holiday_eve":
         return holiday_notice(day, holidays)
+    if event.key == "calendar_check":
+        return calendar_notice(day, holidays)
     text = event.text
     if event.key == "market_open":
         labels = expiry_labels(day, holidays, expiry_nse, expiry_bse)
