@@ -1,11 +1,13 @@
 """NSE/BSE equity session schedule: what to announce and when.
 
-Timings reflect the rules in force from August/September 2026:
-  - Closing Auction Session (CAS) replaced VWAP closing for F&O stocks
-    (SEBI, effective 2026-08-03): continuous trading for those stocks ends
-    at 15:15 and closing prices are set via auction by 15:35.
-  - The derivatives segment now closes at 15:40 (was 15:30).
-  - Pre-open order rules were revised effective 2026-09-07.
+Timings reflect the rules in force from 7 December 2026 (NSE circulars of
+3 December implementing SEBI's framework of 15 October 2026):
+  - Regular trading runs 09:15-15:30 for every stock. The Closing Auction
+    Session (CAS) runs 15:30-15:40: market and limit orders 15:31-15:36,
+    limit only after that, order entry closing at random 15:38-15:40.
+  - Equity derivatives trade until 15:45, except expiring index contracts,
+    which stop at 15:30 on their expiry day.
+  - Post-close session 15:50-16:00. Pre-open rules as revised 2026-09-07.
 """
 from datetime import date, datetime, timedelta
 
@@ -45,18 +47,22 @@ EVENTS = [
           "Pre-open closed. Price discovery."),
     Event("market_open", 9, 15,
           "Market open."),
-    Event("cas_start", 15, 15,
+    # Expiry days only: index contracts expiring today stop at 15:30, while
+    # the rest of F&O trades on to 15:45. announcement() is silent on any
+    # other day.
+    Event("expiry_close", 15, 30, ""),
+    # Regular trading ends for every stock at 15:30 and the closing auction
+    # session starts at once. Its first minute only sets a reference price;
+    # orders are taken 15:31 until a random close between 15:38 and 15:40.
+    # On expiry days this follows expiry_close in the same minute.
+    Event("cas_start", 15, 30,
           "Auction session start."),
-    Event("cas_collect", 15, 20,
-          "Auction orders open."),
-    # Formally this is when the cash market and auction order collection
-    # close; the auction itself is settled at 15:35 (cas_end). This slot
-    # carries the "auction session end" wording by preference.
-    Event("cash_close", 15, 30,
+    Event("cas_limit", 15, 36,
+          "Auction limit orders only."),
+    # Order entry closes at a random moment between 15:38 and 15:40.
+    Event("cas_end", 15, 40,
           "Auction session end."),
-    Event("cas_end", 15, 35,
-          "Auction ended. Prices set."),
-    Event("fno_close", 15, 40,
+    Event("fno_close", 15, 45,
           "Market close."),
     # On by default and silent until holidays.txt is about to run out: a
     # warning only written to the log went unheard. After close, so it never
@@ -220,6 +226,15 @@ def announcement(event, day, holidays, expiry_nse=True, expiry_bse=True):
         return holiday_notice(day, holidays)
     if event.key == "calendar_check":
         return calendar_notice(day, holidays)
+    if event.key == "expiry_close":
+        labels = expiry_labels(day, holidays, expiry_nse, expiry_bse)
+        if not labels:
+            return None
+        stopped = [label.split()[0] for label in labels]
+        running = [name for name, on in (("Nifty", expiry_nse), ("Sensex", expiry_bse))
+                   if on and name not in stopped]
+        text = " and ".join(stopped) + " options stop trading."
+        return text + (f" {' and '.join(running)} running." if running else "")
     text = event.text
     if event.key == "market_open":
         labels = expiry_labels(day, holidays, expiry_nse, expiry_bse)

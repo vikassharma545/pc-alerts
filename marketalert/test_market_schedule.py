@@ -44,8 +44,8 @@ class TradingDayTests(unittest.TestCase):
 class NextEventTests(unittest.TestCase):
     def test_finds_next_event_same_day(self):
         when, event = next_event(datetime(2026, 9, 11, 9, 16), ALL, HOLIDAYS)
-        self.assertEqual(event.key, "cas_start")
-        self.assertEqual(when, datetime(2026, 9, 11, 15, 15))
+        self.assertEqual(event.key, "expiry_close")
+        self.assertEqual(when, datetime(2026, 9, 11, 15, 30))
 
     def test_rolls_over_to_next_trading_day_after_close(self):
         # Friday evening -> skips Sat, Sun, and Monday's holiday -> Tuesday
@@ -62,7 +62,7 @@ class NextEventTests(unittest.TestCase):
     def test_event_exactly_now_is_not_returned_again(self):
         when, event = next_event(datetime(2026, 9, 11, 9, 15), ALL, HOLIDAYS)
         self.assertNotEqual(when, datetime(2026, 9, 11, 9, 15))
-        self.assertEqual(event.key, "cas_start")
+        self.assertEqual(event.key, "expiry_close")
 
     def test_no_enabled_events_returns_none(self):
         self.assertIsNone(next_event(datetime(2026, 9, 11, 9, 0), set(), HOLIDAYS))
@@ -75,7 +75,7 @@ class NextEventTests(unittest.TestCase):
             seen.append(event.key)
             cursor = when
         self.assertEqual(seen, ["pre_open", "pre_open_limit", "stock_action_csv",
-                                "pre_open_close", "market_open", "cas_start"])
+                                "pre_open_close", "market_open", "expiry_close"])
 
 
 class ExpiryTests(unittest.TestCase):
@@ -164,13 +164,54 @@ class AnnouncementTests(unittest.TestCase):
         text = announcement(EVENTS_BY_KEY["market_open"], date(2026, 9, 11), HOLIDAYS)
         self.assertNotIn("expiry", text)
 
-    def test_cas_timings_match_the_2026_rules(self):
-        self.assertEqual((EVENTS_BY_KEY["cas_start"].hour,
-                          EVENTS_BY_KEY["cas_start"].minute), (15, 15))
-        self.assertEqual((EVENTS_BY_KEY["cas_end"].hour,
-                          EVENTS_BY_KEY["cas_end"].minute), (15, 35))
-        self.assertEqual((EVENTS_BY_KEY["fno_close"].hour,
-                          EVENTS_BY_KEY["fno_close"].minute), (15, 40))
+    def test_timings_match_the_7_december_2026_rules(self):
+        times = {k: (EVENTS_BY_KEY[k].hour, EVENTS_BY_KEY[k].minute)
+                 for k in ("expiry_close", "cas_start", "cas_limit", "cas_end", "fno_close")}
+        self.assertEqual(times, {"expiry_close": (15, 30), "cas_start": (15, 30),
+                                 "cas_limit": (15, 36), "cas_end": (15, 40),
+                                 "fno_close": (15, 45)})
+
+
+class ExpiryCloseTests(unittest.TestCase):
+    """Expiring index contracts stop at 15:30; the rest of F&O runs to 15:45."""
+
+    EVENT = EVENTS_BY_KEY["expiry_close"]
+
+    def test_nifty_expiry_day(self):
+        self.assertEqual(announcement(self.EVENT, date(2026, 9, 15), HOLIDAYS),
+                         "Nifty options stop trading. Sensex running.")
+
+    def test_sensex_expiry_day(self):
+        self.assertEqual(announcement(self.EVENT, date(2026, 9, 17), HOLIDAYS),
+                         "Sensex options stop trading. Nifty running.")
+
+    def test_monthly_expiry_day(self):
+        self.assertEqual(announcement(self.EVENT, date(2026, 9, 29), HOLIDAYS),
+                         "Nifty options stop trading. Sensex running.")
+
+    def test_both_expiring_together(self):
+        # Wed 30 Sep and Thu 1 Oct closed: Sensex expiry moves back onto
+        # Tue 29 Sep, Nifty's monthly expiry
+        holidays = {date(2026, 9, 30), date(2026, 10, 1)}
+        self.assertEqual(announcement(self.EVENT, date(2026, 9, 29), holidays),
+                         "Nifty and Sensex options stop trading.")
+
+    def test_no_running_note_for_a_switched_off_exchange(self):
+        self.assertEqual(announcement(self.EVENT, date(2026, 9, 15), HOLIDAYS,
+                                      expiry_bse=False),
+                         "Nifty options stop trading.")
+
+    def test_silent_on_a_non_expiry_day(self):
+        self.assertIsNone(announcement(self.EVENT, date(2026, 9, 11), HOLIDAYS))
+
+    def test_silent_when_that_exchange_is_switched_off(self):
+        self.assertIsNone(announcement(self.EVENT, date(2026, 9, 15), HOLIDAYS,
+                                       expiry_nse=False))
+
+    def test_follows_an_expiry_shifted_by_a_holiday(self):
+        holidays = {date(2026, 12, 29), date(2026, 12, 25)}
+        self.assertEqual(announcement(self.EVENT, date(2026, 12, 28), holidays),
+                         "Nifty options stop trading. Sensex running.")
 
 
 class HolidayNoticeTests(unittest.TestCase):
@@ -324,9 +365,8 @@ class MessageLengthTests(unittest.TestCase):
         "pre_open_close":   "Pre-open closed. Price discovery.",
         "market_open":      "Market open.",
         "cas_start":        "Auction session start.",
-        "cas_collect":      "Auction orders open.",
-        "cash_close":       "Auction session end.",
-        "cas_end":          "Auction ended. Prices set.",
+        "cas_limit":        "Auction limit orders only.",
+        "cas_end":          "Auction session end.",
         "fno_close":        "Market close.",
         "post_close_start": "Post close started.",
         "market_closed":    "Post close ended. Market closed.",

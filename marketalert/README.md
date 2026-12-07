@@ -11,9 +11,9 @@ Enabled now (edit `config.json` to change):
 |-------|--------------|
 | 09:07 | "Update Stock Action CSV." *(personal prep reminder, not an exchange event)* |
 | 09:15 | "Market open." *(+ "Nifty/Sensex weekly/monthly expiry" when applicable)* |
-| 15:15 | "Auction session start." |
-| 15:30 | "Auction session end." |
-| 15:40 | "Market close." |
+| 15:30 | "Nifty options stop trading. Sensex running." (or the reverse on Sensex expiry) *(`expiry_close`: expiry days only, silent otherwise)* |
+| 15:30 | "Auction session start." *(cash-market closing auction, every trading day; after the expiry message on expiry days)* |
+| 15:45 | "Market close." *(F&O close, every day)* |
 | 15:45 | "Holiday list ends 25 December. Update it." *(`calendar_check`: only once `holidays.txt` has 60 days or less left)* |
 | 16:00 | "MCX session start." *(personal reminder; follows the NSE calendar, so it is skipped on NSE holidays even when MCX trades)* |
 
@@ -31,16 +31,14 @@ Available but switched off — flip to `true` in `config.json` to enable:
 | `pre_open` | 09:00 | "Pre-open started." |
 | `pre_open_limit` | 09:05 | "Market orders closed. Limit only." |
 | `pre_open_close` | 09:10 | "Pre-open closed. Price discovery." |
-| `cas_collect` | 15:20 | "Auction orders open." |
-| `cas_end` | 15:35 | "Auction ended. Prices set." |
+| `cas_limit` | 15:36 | "Auction limit orders only." |
+| `cas_end` | 15:40 | "Auction session end." |
 | `post_close_start` | 15:50 | "Post close started." |
 | `market_closed` | 16:00 | "Post close ended. Market closed." |
 | `holiday_eve` | 17:00 | "Closed tomorrow, 02 October, Mahatma Gandhi Jayanti. Resumes Monday 05 October." |
 
-**Note on 15:30.** The exchange formally closes the cash market and auction
-order collection at 15:30; the auction itself is settled at 15:35 (`cas_end`).
-The 15:30 slot carries the "Auction session end." wording by preference — swap
-to `cas_end` if you want it on the exchange's own boundary.
+The enabled set is for an index options trader: of the closing auction only
+its start is announced.
 
 Nothing is announced on weekends or exchange holidays.
 
@@ -53,12 +51,16 @@ falling on a weekend is not announced since no trading day is lost.
 
 ## Timings source
 
-Reflects the rules in force as of September 2026:
+Reflects the rules in force from 7 December 2026 (NSE circulars of
+3 December implementing SEBI's framework of 15 October 2026):
 
-- **CAS** (Closing Auction Session) replaced VWAP closing for F&O stocks from
-  2026-08-03: those stocks stop continuous trading at 15:15 and closing prices
-  are set by auction by 15:35.
-- The **derivatives segment closes at 15:40** (extended from 15:30).
+- **Cash market:** every stock trades 09:15-15:30. The **Closing Auction
+  Session** runs 15:30-15:40: reference price 15:30-15:31, market and limit
+  orders 15:31-15:36, limit only after that, order entry closing at random
+  between 15:38 and 15:40.
+- **Derivatives close at 15:45**, except **expiring index contracts, which
+  stop at 15:30** on their expiry day. Stock F&O runs to 15:45 even on expiry.
+- **Post-close** 15:50-16:00.
 - **Expiry:** NSE Nifty on Tuesday, BSE Sensex on Thursday (weekly), last
   Tuesday / last Thursday for monthly. Shifts to the previous trading day when
   it lands on a holiday.
